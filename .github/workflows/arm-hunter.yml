@@ -1,0 +1,91 @@
+name: Oracle ARM Instance Hunter
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'  # Her 10 dakikada çalış
+  workflow_dispatch:  # Manuel çalıştırma
+
+jobs:
+  hunt-arm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+        
+      - name: Setup Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+          
+      - name: Install dependencies
+        run: |
+          pip install oci requests
+          
+      - name: Create OCI config
+        run: |
+          mkdir -p ~/.oci
+          echo "[DEFAULT]" > ~/.oci/config
+          echo "user=${{ secrets.OCI_USER_OCID }}" >> ~/.oci/config
+          echo "tenancy=${{ secrets.OCI_TENANCY_OCID }}" >> ~/.oci/config
+          echo "region=${{ secrets.OCI_REGION }}" >> ~/.oci/config
+          echo "fingerprint=${{ secrets.OCI_FINGERPRINT }}" >> ~/.oci/config
+          echo "key_file=~/.oci/key.pem" >> ~/.oci/config
+          
+      - name: Create private key file
+        run: |
+          echo '${{ secrets.OCI_KEY_FILE }}' > ~/.oci/key.pem
+          chmod 600 ~/.oci/key.pem
+          
+      - name: Hunt ARM Instance
+        run: |
+          python3 << 'EOF'
+          import oci
+          import time
+          import requests
+          
+          # OCI yapılandırması
+          config = oci.config.from_file("~/.oci/config", "DEFAULT")
+          compute_client = oci.core.ComputeClient(config)
+          
+          # ARM instance parametreleri
+          compartment_id = "${{ secrets.OCI_TENANCY_OCID }}"
+          shape_name = "VM.Standard.A1.Flex"
+          image_id = "ocid1.image.oc1.eu-frankfurt-1.aaaaaaaav6bkn4ylphhk2v5i3qrdbj4dqhajb6a4w3b7h4ckw4lj5kkfj4a"  # Ubuntu 22.04
+          
+          print("🔍 ARM instance aranıyor...")
+          print(f"⏰ Zaman: {time.strftime('%Y-%m-%d %H:%M:%S')}")
+          
+          try:
+              # Instance oluşturmaya çalış
+              instance_details = oci.core.models.LaunchInstanceDetails(
+                  availability_domain="gRjW:EU-FRANKFURT-1-AD-1",
+                  compartment_id=compartment_id,
+                  shape=shape_name,
+                  shape_config=oci.core.models.LaunchInstanceShapeConfigDetails(
+                      ocpus=2.0,
+                      memory_in_gbs=12.0
+                  ),
+                  source_details=oci.core.models.InstanceSourceViaImageDetails(
+                      source_type="image",
+                      image_id=image_id
+                  ),
+                  display_name="ARM-HUNTER-SUCCESS"
+              )
+              
+              response = compute_client.launch_instance(instance_details)
+              print("🎉 ARM INSTANCE OLUŞTURULDU!")
+              print(f"Instance ID: {response.data.id}")
+              
+          except oci.exceptions.ServiceError as e:
+              if "Out of capacity" in str(e):
+                  print("❌ Kapasite yok, devam ediliyor...")
+              else:
+                  print(f"❌ Hata: {e}")
+          except Exception as e:
+              print(f"❌ Beklenmeyen hata: {e}")
+          
+          EOF
+
+      - name: Notify if successful
+        if: success()
+        run: echo "✅ ARM Hunter çalıştı!"
